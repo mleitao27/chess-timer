@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Chess timer</title>
+<meta name="claude:search" content="A two-player chess clock for a phone laid flat between players. Each half of the screen is one player's clock; tap your side to end your move and start your opponent's. Includes blitz, rapid and classical presets, custom time with increment, pause and reset. Wooden board colours, large digits.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--light:#f0d9b5;--dark:#b58863;--ink:#2a1d12;--bar:light-dark(#3b2a1c,#17110b);--off:light-dark(#d9c4a3,#3a2d21);--offink:light-dark(#6e5a44,#a8927a);--flag:#c62828}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overscroll-behavior:none}
+body{background:var(--bar);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif;display:grid;grid-template-rows:1fr auto 1fr;height:100dvh;user-select:none;-webkit-user-select:none;touch-action:manipulation;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.side{border:0;margin:6px;border-radius:22px;background:var(--off);color:var(--offink);display:grid;place-items:center;align-content:center;gap:4px;font:inherit;cursor:pointer;position:relative;transition:background .15s,color .15s}
+.side.top{transform:rotate(180deg)}
+.side.on{background:var(--light);color:var(--ink)}
+.side.on.top{background:var(--dark);color:#1c130b}
+.side.low.on{animation:pulse 1s infinite}
+.side.flag{background:var(--flag)!important;color:#fff!important}
+.t{font:700 clamp(72px,24vw,180px)/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.m{font-size:15px;opacity:.8}
+.bar{display:flex;justify-content:center;gap:10px;padding:2px 10px;color:#f0d9b5}
+.bar button,dialog button{font:600 15px Barlow,sans-serif;min-height:44px;min-width:44px;padding:0 16px;border-radius:12px;border:0;background:#5a4330;color:#f0d9b5;cursor:pointer}
+.bar #cfg{flex:1;max-width:240px}
+button:focus-visible{outline:3px solid #f0d9b5;outline-offset:2px}
+dialog{border:0;border-radius:20px;padding:20px;width:min(420px,92vw);background:#f0d9b5;color:var(--ink)}
+dialog::backdrop{background:#000a}
+dialog h2{margin:0 0 12px;font:700 28px/1.05 "Barlow Condensed",sans-serif}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.grid button{background:#e2c79f;color:var(--ink);display:grid;line-height:1.15;padding:8px 4px}
+.grid button small{font-weight:500;font-size:13px;opacity:.75}
+.grid button.sel{background:#5a4330;color:#f0d9b5}
+label{display:grid;gap:4px;font-size:14px;font-weight:600}
+input{font:16px Barlow,sans-serif;min-height:44px;border-radius:10px;border:2px solid #b58863;padding:0 10px;background:#fff8ec;color:var(--ink);width:100%}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.acts{display:flex;gap:8px;justify-content:flex-end}
+.acts .go{background:#2a1d12}
+@keyframes pulse{50%{background:#e8a9a0}}
+@media(prefers-reduced-motion:reduce){.side{transition:none}.side.low.on{animation:none;background:#e8a9a0}}
+@media(orientation:landscape) and (max-height:500px){body{grid-template-rows:none;grid-template-columns:1fr auto 1fr}.side.top{transform:none}.bar{flex-direction:column;justify-content:center}.bar #cfg{flex:none}}
+</style>
+</head>
+<body>
+<button class="side top" id="p0" aria-label="Black clock: tap to end your move"><span class="t" id="t0">5:00</span><span class="m" id="m0">Black · 0 moves</span></button>
+<div class="bar">
+  <button id="pause" aria-label="Pause">❚❚</button>
+  <button id="cfg">5 + 0 · Blitz</button>
+  <button id="reset" aria-label="Reset">↺</button>
+</div>
+<button class="side" id="p1" aria-label="White clock: tap to end your move"><span class="t" id="t1">5:00</span><span class="m" id="m1">White · tap Black's side to start</span></button>
+
+<dialog id="dlg">
+  <h2>Time control</h2>
+  <div class="grid" id="presets"></div>
+  <div class="row">
+    <label>Minutes<input id="min" type="number" inputmode="decimal" min="0.25" max="600" step="any" value="5"></label>
+    <label>Increment (sec)<input id="inc" type="number" inputmode="numeric" min="0" max="600" value="0"></label>
+  </div>
+  <div class="acts"><button id="cancel">Cancel</button><button class="go" id="apply">Start new game</button></div>
+</dialog>
+
+<script>
+{
+const P=[[1,0,'Bullet'],[3,0,'Blitz'],[3,2,'Blitz'],[5,0,'Blitz'],[5,3,'Blitz'],[10,0,'Rapid'],[10,5,'Rapid'],[15,10,'Rapid'],[30,0,'Classical']];
+const $=i=>document.getElementById(i),names=['Black','White'];
+let S, last=0, lock=null;
+
+function fresh(min,inc){return {min,inc,t:[min*6e4,min*6e4],turn:null,run:false,moves:[0,0],flag:null}}
+function label(){const p=P.find(p=>p[0]==S.min&&p[1]==S.inc);return `${S.min} + ${S.inc}`+(p?` · ${p[2]}`:'')}
+function fmt(ms){
+  ms=Math.max(0,ms);
+  if(ms<1e4)return (Math.floor(ms/100)/10).toFixed(1);
+  const s=Math.ceil(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60,ss=String(s%60).padStart(2,'0');
+  return h?`${h}:${String(m).padStart(2,'0')}:${ss}`:`${m}:${ss}`;
+}
+function draw(){
+  for(const i of [0,1]){
+    const el=$('p'+i);
+    $('t'+i).textContent=fmt(S.t[i]);
+    el.classList.toggle('on',S.turn===i&&!S.flag);
+    el.classList.toggle('low',S.t[i]<1e4&&S.run);
+    el.classList.toggle('flag',S.flag===i);
+    $('m'+i).textContent=S.flag===i?`${names[i]} lost on time`
+      :S.turn===null?(i===0?'Tap here to start White\'s clock':'White')
+      :`${names[i]} · ${S.moves[i]} move${S.moves[i]==1?'':'s'}`+(!S.run&&S.turn===i?' · paused':'');
+  }
+  $('pause').textContent=S.run?'❚❚':'▶';
+  $('pause').ariaLabel=S.run?'Pause':'Resume';
+  $('cfg').textContent=label();
+}
+function tick(now){
+  if(S.run){
+    S.t[S.turn]-=now-last;
+    if(S.t[S.turn]<=0){S.t[S.turn]=0;S.flag=S.turn;S.run=false;buzz([200,100,200]);wake(false)}
+  }
+  last=now;draw();requestAnimationFrame(tick);
+}
+function buzz(p){try{navigator.vibrate?.(p)}catch{}}
+async function wake(on){
+  try{if(on&&!lock)lock=await navigator.wakeLock?.request('screen');else if(!on&&lock){await lock.release();lock=null}}catch{}
+}
+function press(i){
+  if(S.flag)return;
+  if(S.turn===null){S.turn=1-i;S.run=true;wake(true)}       // tapping your side starts the other clock
+  else if(S.turn===i){
+    if(!S.run){S.run=true;wake(true);return}                 // tap your own paused clock to resume
+    S.t[i]+=S.inc*1000;S.moves[i]++;S.turn=1-i;
+  }else return;
+  last=performance.now();buzz(15);draw();
+}
+for(const i of [0,1])$('p'+i).addEventListener('pointerdown',e=>{e.preventDefault();press(i)});
+for(const i of [0,1])$('p'+i).addEventListener('keydown',e=>{if(e.key==' '||e.key=='Enter'){e.preventDefault();press(i)}});
+$('pause').onclick=()=>{if(S.turn===null||S.flag)return;S.run=!S.run;last=performance.now();wake(S.run);draw()};
+$('reset').onclick=()=>{S=fresh(S.min,S.inc);wake(false);draw()};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'&&S.run){lock=null;wake(true)}});
+
+// settings
+$('presets').innerHTML=P.map(([m,i,n],k)=>`<button data-k="${k}">${m} + ${i}<small>${n}</small></button>`).join('');
+const sync=()=>document.querySelectorAll('#presets button').forEach(b=>{const p=P[b.dataset.k];b.classList.toggle('sel',p[0]==$('min').value&&p[1]==$('inc').value)});
+$('presets').onclick=e=>{const b=e.target.closest('button');if(!b)return;const p=P[b.dataset.k];$('min').value=p[0];$('inc').value=p[1];sync()};
+$('min').oninput=$('inc').oninput=sync;
+$('cfg').onclick=()=>{S.run=false;wake(false);draw();$('min').value=S.min;$('inc').value=S.inc;sync();$('dlg').showModal()};
+$('cancel').onclick=()=>$('dlg').close();
+$('apply').onclick=()=>{
+  const m=Math.min(600,Math.max(.25,+$('min').value||5)),i=Math.min(600,Math.max(0,Math.round(+$('inc').value||0)));
+  S=fresh(m,i);try{localStorage.ctc=JSON.stringify([m,i])}catch{}
+  $('dlg').close();draw();
+};
+
+function start(d){
+  let pref=[5,0];try{pref=JSON.parse(localStorage.ctc)||pref}catch{}
+  S=d&&d.t?{...d,run:false}:fresh(...pref);   // restored games come back paused
+  last=performance.now();draw();requestAnimationFrame(tick);
+}
+window.claude?.hot?.snapshot(()=>S);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
